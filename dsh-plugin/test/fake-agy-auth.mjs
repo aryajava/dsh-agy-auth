@@ -5,9 +5,10 @@
  * It speaks the real versioned JSON envelope (schema_version 1) and keeps its
  * registry in the JSON file named by FAKE_AGY_STATE. It deliberately covers the
  * commands the plugin calls: version, path, status, list, switch, add, alias,
- * remove, rotate, clean, usage, login.
+ * remove, rotate, clean, usage, login, export, import, config.
  */
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createSeed } from './fake-state.mjs'
 
@@ -302,6 +303,45 @@ if (command === 'list') {
     save(state)
     emit('login', { created: true, account, written: ['keyring', 'file'] })
   })
+} else if (command === 'export') {
+  const dirIndex = raw.indexOf('--dir')
+  const dir = dirIndex >= 0 ? raw[dirIndex + 1] : '.'
+  mkdirSync(dir, { recursive: true })
+  const exported = []
+  for (const account of state.accounts) {
+    const file = join(dir, `${account.id}.json`)
+    writeFileSync(file, JSON.stringify({
+      token: { access_token: 'fake-access', refresh_token: `ref-${account.id}`, token_type: 'Bearer' },
+      auth_method: account.auth_method,
+    }, null, 2))
+    exported.push({ account, path: file })
+  }
+  emit('export', { directory: dir, exported, summary: { total: exported.length, exported: exported.length, skipped: 0 } })
+} else if (command === 'import') {
+  const aliasIndex = raw.indexOf('--alias')
+  const alias = aliasIndex >= 0 ? raw[aliasIndex + 1] : null
+  const account = {
+    id: 'acct_import06',
+    email: 'imported@example.com',
+    alias,
+    plan: 'Pro',
+    auth_method: 'consumer',
+    added_at: now().toISOString(),
+    last_used_at: now().toISOString(),
+    usage: {
+      five_hour: { remaining_percent: 100, resets_at: iso(5 * 3600 * 1000) },
+      weekly: { remaining_percent: 100, resets_at: iso(7 * 86400 * 1000) },
+      updated_at: now().toISOString(),
+    },
+  }
+  state.accounts = state.accounts.filter(entry => entry.id !== account.id)
+  state.accounts.push(account)
+  save(state)
+  emit('import', { imported: [account], summary: { total: 1, imported: 1, updated: 0, skipped: 0 } })
+} else if (command === 'config') {
+  const intervalIndex = raw.indexOf('--interval')
+  const interval = intervalIndex >= 0 ? Number(raw[intervalIndex + 1]) : 60
+  emit('config', { live_interval_seconds: Number.isFinite(interval) ? interval : 60 })
 } else {
   fail(command ?? 'help', 'usage', `unknown command "${command}"`, 'Run agy-auth help.', 2)
 }

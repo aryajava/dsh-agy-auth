@@ -10,7 +10,7 @@ export const DEFAULT_MODEL = Object.freeze({
   defaultModel: 'gemini-3.8-flash',
   defaultEffort: 'medium',
   hiddenModels: [],
-  permissionMode: 'skip',
+  permissionMode: 'plan',
   timeoutMs: 600_000,
   idleTimeoutMs: 300_000,
   maxConcurrent: 1,
@@ -41,7 +41,7 @@ export const DEFAULT_MODEL = Object.freeze({
   planContext: true,
 })
 
-const PERMISSION_MODES = new Set(['skip', 'plan', 'accept-edits'])
+const PERMISSION_MODES = new Set(['plan', 'accept-edits'])
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
 
 /**
@@ -100,11 +100,13 @@ export function normalizeModelConfig(input, base = {}) {
     ? raw.agyPath.trim()
     : (typeof base.agyPath === 'string' ? base.agyPath : '')
   const warnings = []
-  if (permissionMode === 'skip') {
-    warnings.push('Antigravity runs agy with --dangerously-skip-permissions: agy owns its file and shell tools, outside DSH approval.')
-  }
   if (raw.autoRotate === true) {
     warnings.push('autoRotate is enabled: a quota failure may switch the live agy credential while other sessions run. Keep it off unless you accept that risk.')
+  }
+  const filterBypass = (values, key) => {
+    const kept = values.filter(value => value !== '--dangerously-skip-permissions' && !value.startsWith('--dangerously-skip-permissions='))
+    if (kept.length !== values.length) warnings.push('Ignored --dangerously-skip-permissions from model ' + key + '.')
+    return kept
   }
   return {
     enabled: raw.enabled !== false,
@@ -129,8 +131,8 @@ export function normalizeModelConfig(input, base = {}) {
     stateFile,
     agyPath,
     agyHome: typeof raw.agyHome === 'string' ? raw.agyHome.trim() : '',
-    agyArgs: strings(raw.agyArgs),
-    extraArgs: strings(raw.extraArgs),
+    agyArgs: filterBypass(strings(raw.agyArgs), 'agyArgs'),
+    extraArgs: filterBypass(strings(raw.extraArgs), 'extraArgs'),
     cwd: typeof raw.cwd === 'string' ? raw.cwd.trim() : '',
     mediaDir: typeof raw.mediaDir === 'string' ? raw.mediaDir.trim() : '',
     mediaTtlMs: integer(raw.mediaTtlMs, DEFAULT_MODEL.mediaTtlMs, 60_000),
@@ -165,7 +167,7 @@ export function resolveAgy(config) {
  * @returns {string[]} argv flags.
  */
 export function permissionArgs(config, mode = config.permissionMode) {
-  if (mode === 'skip') return ['--dangerously-skip-permissions']
+  if (!PERMISSION_MODES.has(mode)) mode = DEFAULT_MODEL.permissionMode
   return ['--mode', mode]
 }
 

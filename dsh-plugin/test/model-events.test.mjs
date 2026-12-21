@@ -49,16 +49,17 @@ test('parses usage aliases and rejects non-numbers', () => {
   assert.deepEqual(parseUsage(null), {})
 })
 
-test('folds Gemini effort slugs into selectable efforts', () => {
+test('folds Gemini, Claude, and GPT-OSS effort slugs into selectable efforts', () => {
   const grouped = groupModels([
     { id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)' },
     { id: 'gemini-3.8-flash-low', name: 'Gemini 3.8 Flash (Low)' },
     { id: 'claude-sonnet-5-5-high', name: 'Claude Sonnet 5.5 (High)' },
+    { id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' },
   ])
   assert.deepEqual(grouped[0], { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', efforts: ['low', 'high'] })
-  assert.deepEqual(grouped[1], { id: 'claude-sonnet-5-5-high', name: 'Claude Sonnet 5.5 (High)' })
-  assert.deepEqual(resolveModelTarget('gemini-3.8-flash-low', 'medium'), { model: 'gemini-3.8-flash', effort: 'low', gemini: true })
-  assert.deepEqual(resolveModelTarget('claude-sonnet-5-5-high', 'medium'), { model: 'claude-sonnet-5-5-high', gemini: false })
+  assert.deepEqual(grouped[1], { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', efforts: ['low', 'high'] })
+  assert.deepEqual(resolveModelTarget('gemini-3.8-flash-low', 'medium'), { model: 'gemini-3.8-flash', effort: 'low', hasEffort: true, gemini: true })
+  assert.deepEqual(resolveModelTarget('claude-sonnet-5-5-high', 'medium'), { model: 'claude-sonnet-5-5', effort: 'high', hasEffort: true, gemini: false })
 })
 
 test('uses the fallback catalog when agy cannot be probed', async () => {

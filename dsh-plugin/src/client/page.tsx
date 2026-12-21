@@ -5,7 +5,8 @@ import {
   IconUserOutlineRegular, IconUsersOutlineRegular, IconWarningTriangleOutlineRegular, StateDot, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AccountCard } from './AccountCard.tsx'
-import { AddAccountDialog, AliasDialog, CleanDialog, LoginDialog, RemoveDialog } from './dialogs.tsx'
+import { AddAccountDialog, AliasDialog, CleanDialog, ImportDialog, LoginDialog, RemoveDialog } from './dialogs.tsx'
+import { SettingsTab } from './SettingsTab.tsx'
 import { formatAbsolute } from './format.ts'
 import { useI18n } from './i18n.tsx'
 import type { AccountRow, AgyAuthInjected, CleanResult, StateData } from './types.ts'
@@ -97,7 +98,9 @@ export function AgyAuthPage({ useAgy, actions }: AgyAuthInjected) {
   const pending = snapshot.pending
   const notice = snapshot.notice
   const login = snapshot.login
+  const [tab, setTab] = useState<'accounts' | 'settings'>('accounts')
   const [addOpen, setAddOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
   const [aliasAccount, setAliasAccount] = useState<AccountRow | null>(null)
   const [removeAccount, setRemoveAccount] = useState<AccountRow | null>(null)
@@ -159,6 +162,12 @@ export function AgyAuthPage({ useAgy, actions }: AgyAuthInjected) {
             <Button size="sm" variant="outline" disabled={busy || accounts.length === 0} onClick={() => { void actions.rotate() }}>
               {pending === 'rotate' ? t('Rotating…') : t('Rotate quota')}
             </Button>
+            <Button size="sm" variant="outline" disabled={busy || accounts.length === 0} onClick={() => { void actions.exportAccounts() }}>
+              {t('Export')}
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => { setImportOpen(true) }}>
+              {t('Import')}
+            </Button>
             <Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />} disabled={busy} onClick={() => { setAddOpen(true) }}>
               {t('Save current')}
             </Button>
@@ -167,6 +176,27 @@ export function AgyAuthPage({ useAgy, actions }: AgyAuthInjected) {
             </Button>
           </div>
         </header>
+
+        <nav className="agy-nav-tabs" role="tablist" aria-label={t('Antigravity Accounts')}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'accounts'}
+            className={`agy-nav-tab${tab === 'accounts' ? ' active' : ''}`}
+            onClick={() => { setTab('accounts') }}
+          >
+            {t('Accounts')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'settings'}
+            className={`agy-nav-tab${tab === 'settings' ? ' active' : ''}`}
+            onClick={() => { setTab('settings') }}
+          >
+            {t('Settings')}
+          </button>
+        </nav>
 
         {notice !== null && (
           <div className="agy-notice" data-tone={notice.tone} role="status">
@@ -212,87 +242,93 @@ export function AgyAuthPage({ useAgy, actions }: AgyAuthInjected) {
           </ul>
         )}
 
-        {snapshot.phase === 'loading' && data === null && (
-          <section className="agy-skeleton" aria-busy="true" aria-label="Reading accounts">
-            <StateDot state="ongoing" />
-            <span>{t('Reading accounts and quota…')}</span>
-          </section>
-        )}
+        {tab === 'settings' ? (
+          <SettingsTab />
+        ) : (
+          <>
+            {snapshot.phase === 'loading' && data === null && (
+              <section className="agy-skeleton" aria-busy="true" aria-label="Reading accounts">
+                <StateDot state="ongoing" />
+                <span>{t('Reading accounts and quota…')}</span>
+              </section>
+            )}
 
-        {snapshot.phase === 'error' && data === null && (
-          <section className="agy-empty" role="alert">
-            <IconWarningTriangleOutlineRegular size={28} />
-            <h2>{t('The Harness Host did not answer')}</h2>
-            <p>{snapshot.error?.message ?? t('The Antigravity API is unreachable.')}</p>
-            <Button variant="outline" onClick={() => { actions.refresh(true) }}>{t('Try again')}</Button>
-          </section>
-        )}
+            {snapshot.phase === 'error' && data === null && (
+              <section className="agy-empty" role="alert">
+                <IconWarningTriangleOutlineRegular size={28} />
+                <h2>{t('The Harness Host did not answer')}</h2>
+                <p>{snapshot.error?.message ?? t('The Antigravity API is unreachable.')}</p>
+                <Button variant="outline" onClick={() => { actions.refresh(true) }}>{t('Try again')}</Button>
+              </section>
+            )}
 
-        {data !== null && !data.available && (
-          <section className="agy-empty">
-            <IconWarningTriangleOutlineRegular size={28} />
-            <h2>{t('The agy-auth CLI is not available')}</h2>
-            <p>{data.error?.message ?? t('Could not run {binary}.', { binary: data.binary.configured })}</p>
-            <p className="agy-hint">
-              {data.error?.hint ?? t('Install it with npm install -g @fikrilal/agy-auth and make sure it is on PATH.')}
-            </p>
-            <div className="agy-empty-actions">
-              <Button variant="outline" onClick={() => { actions.refresh(true) }}>{t('Retry')}</Button>
-            </div>
-            <p className="agy-hint agy-install">npm install -g @fikrilal/agy-auth</p>
-          </section>
-        )}
+            {data !== null && !data.available && (
+              <section className="agy-empty">
+                <IconWarningTriangleOutlineRegular size={28} />
+                <h2>{t('The agy-auth CLI is not available')}</h2>
+                <p>{data.error?.message ?? t('Could not run {binary}.', { binary: data.binary.configured })}</p>
+                <p className="agy-hint">
+                  {data.error?.hint ?? t('Install it with npm install -g @fikrilal/agy-auth and make sure it is on PATH.')}
+                </p>
+                <div className="agy-empty-actions">
+                  <Button variant="outline" onClick={() => { actions.refresh(true) }}>{t('Retry')}</Button>
+                </div>
+                <p className="agy-hint agy-install">npm install -g @fikrilal/agy-auth</p>
+              </section>
+            )}
 
-        {data !== null && data.available && data.error !== null && accounts.length === 0 && (
-          <section className="agy-empty" role="alert">
-            <IconWarningTriangleOutlineRegular size={28} />
-            <h2>{t('agy-auth could not read the accounts')}</h2>
-            <p>{data.error.message}</p>
-            {data.error.hint !== undefined && <p className="agy-hint">{data.error.hint}</p>}
-            <Button variant="outline" onClick={() => { actions.refresh(true) }}>{t('Try again')}</Button>
-          </section>
-        )}
+            {data !== null && data.available && data.error !== null && accounts.length === 0 && (
+              <section className="agy-empty" role="alert">
+                <IconWarningTriangleOutlineRegular size={28} />
+                <h2>{t('agy-auth could not read the accounts')}</h2>
+                <p>{data.error.message}</p>
+                {data.error.hint !== undefined && <p className="agy-hint">{data.error.hint}</p>}
+                <Button variant="outline" onClick={() => { actions.refresh(true) }}>{t('Try again')}</Button>
+              </section>
+            )}
 
-        {data !== null && data.available && data.error === null && accounts.length === 0 && (
-          <section className="agy-empty">
-            <IconUsersOutlineRegular size={28} />
-            <h2>{t('No Antigravity accounts yet')}</h2>
-            <p>{t('Sign in with Google to add one, or save the account agy is already using.')}</p>
-            <div className="agy-empty-actions">
-              <Button variant="primary" icon={<IconUserOutlineRegular size={14} />} disabled={busy} onClick={openLogin}>{t('Sign in')}</Button>
-              <Button variant="outline" icon={<IconPlusOutlineRegular size={14} />} disabled={busy} onClick={() => { setAddOpen(true) }}>{t('Save current agy account')}</Button>
-            </div>
-            <p className="agy-hint">{t('agy-auth stores an encrypted snapshot and switches the live credential. Restart agy after switching.')}</p>
-          </section>
-        )}
+            {data !== null && data.available && data.error === null && accounts.length === 0 && (
+              <section className="agy-empty">
+                <IconUsersOutlineRegular size={28} />
+                <h2>{t('No Antigravity accounts yet')}</h2>
+                <p>{t('Sign in with Google to add one, or save the account agy is already using.')}</p>
+                <div className="agy-empty-actions">
+                  <Button variant="primary" icon={<IconUserOutlineRegular size={14} />} disabled={busy} onClick={openLogin}>{t('Sign in')}</Button>
+                  <Button variant="outline" icon={<IconPlusOutlineRegular size={14} />} disabled={busy} onClick={() => { setAddOpen(true) }}>{t('Save current agy account')}</Button>
+                </div>
+                <p className="agy-hint">{t('agy-auth stores an encrypted snapshot and switches the live credential. Restart agy after switching.')}</p>
+              </section>
+            )}
 
-        {accounts.length > 0 && (
-          <section className="agy-accounts" aria-label={t('Stored accounts')}>
-            <div className="agy-accounts-head">
-              <h2>{accountCount}</h2>
-              <span className="agy-hint">{t('Quota grouped by model family: Gemini, Claude/GPT, and Argon when available.')}</span>
-            </div>
-            <div className="agy-account-list">
-              {accounts.map(account => (
-                <AccountCard
-                  key={account.id ?? account.email ?? String(account.number)}
-                  account={account}
-                  usage={usageById.get(account.id ?? '')}
-                  pending={pending}
-                  onSwitch={(id) => { void actions.switchAccount(id) }}
-                  onAlias={setAliasAccount}
-                  onRemove={setRemoveAccount}
-                />
-              ))}
-            </div>
-            <p className="agy-footnote">
-              {t('Switching writes the live credential for agy and, by default, Antigravity Desktop. Running sessions keep the old credential until they restart.')}
-            </p>
-          </section>
-        )}
+            {accounts.length > 0 && (
+              <section className="agy-accounts" aria-label={t('Stored accounts')}>
+                <div className="agy-accounts-head">
+                  <h2>{accountCount}</h2>
+                  <span className="agy-hint">{t('Quota grouped by model family: Gemini, Claude/GPT, and Argon when available.')}</span>
+                </div>
+                <div className="agy-account-list">
+                  {accounts.map(account => (
+                    <AccountCard
+                      key={account.id ?? account.email ?? String(account.number)}
+                      account={account}
+                      usage={usageById.get(account.id ?? '')}
+                      pending={pending}
+                      onSwitch={(id) => { void actions.switchAccount(id) }}
+                      onAlias={setAliasAccount}
+                      onRemove={setRemoveAccount}
+                    />
+                  ))}
+                </div>
+                <p className="agy-footnote">
+                  {t('Switching writes the live credential for agy and, by default, Antigravity Desktop. Running sessions keep the old credential until they restart.')}
+                </p>
+              </section>
+            )}
 
-        {data !== null && data.available && (
-          <StorageCard data={data} onClean={previewClean} busy={busy} />
+            {data !== null && data.available && (
+              <StorageCard data={data} onClean={previewClean} busy={busy} />
+            )}
+          </>
         )}
 
         <footer className="agy-footer">
@@ -342,6 +378,13 @@ export function AgyAuthPage({ useAgy, actions }: AgyAuthInjected) {
         notice={notice}
         onClose={() => { setCleanOpen(false) }}
         onConfirm={() => actions.clean(false).then(result => result !== null)}
+      />
+      <ImportDialog
+        open={importOpen}
+        pending={pending}
+        notice={notice}
+        onClose={() => { setImportOpen(false) }}
+        onSubmit={(content, alias) => actions.importAccounts(content, alias)}
       />
     </div>
   )

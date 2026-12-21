@@ -344,6 +344,39 @@ export function createAgyAuthStore(options: { pollMs?: number } = {}): AgyAuthSt
       clearTimeout(noticeTimer)
       publish({ notice: null })
     },
+    async exportAccounts() {
+      const value = await exclusive('export', async () => {
+        const result = await apiJson<MutationEnvelope & { data?: Record<string, unknown> }>('/export')
+        if (!result.ok) {
+          notifyError(result.error ?? { code: 'export_failed', message: 'export failed' })
+          return
+        }
+        const exported = result.data ?? result
+        if (typeof document !== 'undefined') {
+          const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = `agy-auth-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
+          document.body.appendChild(a)
+          a.click()
+          document.body.removeChild(a)
+          URL.revokeObjectURL(url)
+        }
+        notifySuccess('Exported accounts successfully', result.warnings)
+      })
+      void value
+    },
+    async importAccounts(content: string, alias?: string) {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(content)
+      } catch {
+        notifyError({ code: 'invalid_json', message: 'Failed to parse JSON file' })
+        return false
+      }
+      return mutate('/import', { payload: parsed, alias: alias?.trim() || undefined }, 'Imported accounts successfully', 'import')
+    },
   }
 
   return {

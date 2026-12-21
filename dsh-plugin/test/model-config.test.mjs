@@ -8,20 +8,30 @@ import { classifyFailure, isQuotaFailure, modelEnvironment, normalizeModelConfig
 test('normalizes defaults with the top-level agy path', () => {
   const config = normalizeModelConfig(undefined, { agyPath: 'C:/agy/agy.exe' })
   assert.equal(config.enabled, true)
-  assert.equal(config.permissionMode, 'skip')
+  assert.equal(config.permissionMode, 'plan')
   assert.equal(config.defaultModel, 'gemini-3.8-flash')
   assert.equal(config.agyPath, 'C:/agy/agy.exe')
   assert.equal(config.maxConcurrent, 1)
-  assert.equal(config.warnings.length, 1)
+  assert.equal(config.warnings.length, 0)
 })
 
-test('honors safe permission modes and warns on auto rotation', () => {
+test('honors safe permission modes, rejects skip, and warns on auto rotation', () => {
   const safe = normalizeModelConfig({ permissionMode: 'plan' }, {})
   assert.deepEqual(permissionArgs(safe), ['--mode', 'plan'])
   assert.equal(safe.warnings.length, 0)
-  const rotate = normalizeModelConfig({ permissionMode: 'skip', autoRotate: true }, {})
-  assert.equal(rotate.warnings.length, 2)
-  assert.deepEqual(permissionArgs(rotate), ['--dangerously-skip-permissions'])
+  const rejected = normalizeModelConfig({ permissionMode: 'skip' }, {})
+  assert.equal(rejected.permissionMode, 'plan')
+  assert.deepEqual(permissionArgs(rejected), ['--mode', 'plan'])
+  const rotate = normalizeModelConfig({ autoRotate: true }, {})
+  assert.equal(rotate.warnings.length, 1)
+  const filtered = normalizeModelConfig({
+    agyArgs: ['--dangerously-skip-permissions=1', '--safe'],
+    extraArgs: ['--dangerously-skip-permissions', '--keep'],
+  }, {})
+  assert.deepEqual(filtered.agyArgs, ['--safe'])
+  assert.deepEqual(filtered.extraArgs, ['--keep'])
+  assert.equal(filtered.warnings.length, 2)
+  assert.deepEqual(permissionArgs(filtered, 'skip'), ['--mode', 'plan'])
 })
 
 test('builds proxy environment with loopback exclusions', () => {

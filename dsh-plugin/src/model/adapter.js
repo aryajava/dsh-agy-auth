@@ -333,7 +333,7 @@ export function createAntigravityAdapter(options) {
     const models = await catalog.list(signal)
     const grouped = groupModels(models)
     const target = resolveModelTarget(model, config.defaultEffort)
-    const found = grouped.find(entry => entry.id === (target.gemini ? target.model : model))
+    const found = grouped.find(entry => entry.id === target.model || entry.id === model)
     const effortName = (value) => value.charAt(0).toUpperCase() + value.slice(1)
     const info = {
       provider: PROVIDER,
@@ -344,10 +344,10 @@ export function createAntigravityAdapter(options) {
       context: { contextWindow: config.contextWindow },
       defaultMaxTokens: config.maxTokens,
     }
-    if (target.gemini && Array.isArray(found?.efforts) && found.efforts.length > 0) {
+    if (Array.isArray(found?.efforts) && found.efforts.length > 0) {
       const defaultEffort = target.effort !== undefined && found.efforts.includes(target.effort)
         ? target.effort
-        : found.efforts.includes(config.defaultEffort) ? config.defaultEffort : undefined
+        : found.efforts.includes(config.defaultEffort) ? config.defaultEffort : found.efforts[0]
       info.reasoning = {
         efforts: found.efforts.map(effort => ({ id: effort, name: effortName(effort) })),
         ...(defaultEffort === undefined ? {} : { defaultEffort }),
@@ -367,7 +367,7 @@ export function createAntigravityAdapter(options) {
     try {
       const model = typeof request.model === 'string' && request.model !== '' ? request.model : config.defaultModel
       const target = resolveModelTarget(model, config.defaultEffort)
-      if (!target.gemini) return [primary]
+      if (!target.hasEffort) return [primary]
       const current = typeof request.reasoningEffort === 'string' && request.reasoningEffort !== ''
         ? request.reasoningEffort
         : target.effort ?? config.defaultEffort
@@ -450,10 +450,10 @@ export function createAntigravityAdapter(options) {
     const target = resolveModelTarget(requestedModel, config.defaultEffort)
     const model = target.model
     const bindingModel = model
-    const effort = target.gemini
+    const effort = target.hasEffort
       ? (typeof request.reasoningEffort === 'string' && request.reasoningEffort !== '' ? request.reasoningEffort : target.effort ?? config.defaultEffort)
       : undefined
-    const runModel = target.gemini && effort !== undefined ? target.model + '-' + effort : model
+    const runModel = target.hasEffort && effort !== undefined ? target.model + '-' + effort : model
     const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
     let entry = purpose === undefined && sessionId !== '' ? sessions.getEntry(sessionId) : undefined
     if (entry !== undefined && entry.model !== undefined && entry.model !== '' && entry.model !== bindingModel) {
@@ -523,6 +523,9 @@ export function createAntigravityAdapter(options) {
     let hardTimer
     let timeoutKind = ''
     let onAbort
+    let runStatus = 'failed'
+    const runId = randomUUID()
+    const trackRun = purpose === undefined && sessionId !== '' && activity !== undefined
 
     const push = (chunk) => {
       if (chunk.type !== 'usage' && chunk.type !== 'finish') {
@@ -583,6 +586,19 @@ export function createAntigravityAdapter(options) {
       })
       setChild(child)
       active.add(child)
+      if (trackRun) {
+        try {
+          activity.startRun(sessionId, {
+            runId,
+            pid: child.pid ?? null,
+            model: runModel,
+            startedAt: Date.now(),
+            conversationId: conversationId ?? null,
+          })
+        } catch {
+          // Model run tracking is best effort.
+        }
+      }
       child.stderr?.setEncoding('utf8')
       child.stderr?.on('data', (chunk) => {
         const text = String(chunk)
@@ -630,6 +646,9 @@ export function createAntigravityAdapter(options) {
           if (typeof event.conversationId === 'string' && event.conversationId !== '') {
             conversationId = event.conversationId
             if (purpose === undefined && sessionId !== '') sessions.set(sessionId, conversationId, bindingModel)
+            if (trackRun) {
+              try { activity.updateRun(sessionId, runId, { conversationId }) } catch { /* best effort */ }
+            }
           }
           continue
         }
@@ -716,19 +735,40 @@ export function createAntigravityAdapter(options) {
         finish = { kind: 'error', failure: { message: failure, code: classified.code } }
       }
       if (Object.keys(usage).length > 0) {
+        const usagePayload = {
+          inputTokens: usage.input_tokens ?? 0,
+          outputTokens: usage.output_tokens ?? 0,
+          ...(usage.total_tokens === undefined ? {} : { totalTokens: usage.total_tokens }),
+          ...(usage.cache_read_tokens === undefined ? {} : { cacheReadTokens: usage.cache_read_tokens }),
+          ...(usage.cache_write_tokens === undefined ? {} : { cacheWriteTokens: usage.cache_write_tokens }),
+          ...(usage.thinking_tokens === undefined ? {} : { reasoningTokens: usage.thinking_tokens }),
+        }
         queue.push({
           type: 'usage',
-          usage: {
-            inputTokens: usage.input_tokens ?? 0,
-            outputTokens: usage.output_tokens ?? 0,
-            ...(usage.total_tokens === undefined ? {} : { totalTokens: usage.total_tokens }),
-            ...(usage.cache_read_tokens === undefined ? {} : { cacheReadTokens: usage.cache_read_tokens }),
-            ...(usage.cache_write_tokens === undefined ? {} : { cacheWriteTokens: usage.cache_write_tokens }),
-            ...(usage.thinking_tokens === undefined ? {} : { reasoningTokens: usage.thinking_tokens }),
-          },
+          usage: usagePayload,
         })
+        if (sessionId !== '' && activity !== undefined) {
+          try {
+            activity.recordUsage(sessionId, {
+              time: Date.now(),
+              model: requestedModel,
+              provider: PROVIDER,
+              usage: {
+                inputTokens: usagePayload.inputTokens,
+                outputTokens: usagePayload.outputTokens,
+                totalTokens: usagePayload.totalTokens ?? (usagePayload.inputTokens + usagePayload.outputTokens),
+                cacheReadTokens: usagePayload.cacheReadTokens ?? 0,
+                cacheWriteTokens: usagePayload.cacheWriteTokens ?? 0,
+                reasoningTokens: usagePayload.reasoningTokens ?? 0,
+              },
+            })
+          } catch {
+            // Activity usage is best effort.
+          }
+        }
       }
-      queue.push({ type: 'finish', reason: finish })
+          queue.push({ type: 'finish', reason: finish })
+          runStatus = finish.kind === 'stop' ? 'done' : finish.kind === 'aborted' ? 'aborted' : 'failed'
     } catch (error) {
       if (!parserClosed && !aborted && !timedOut) {
         queue.fail(error)
@@ -737,6 +777,18 @@ export function createAntigravityAdapter(options) {
         queue.push({ type: 'finish', reason: { kind: 'error', failure } })
       }
     } finally {
+      if (trackRun) {
+        try {
+          activity.updateRun(sessionId, runId, {
+            status: aborted ? 'aborted' : runStatus,
+            endedAt: Date.now(),
+            exitCode,
+            conversationId: conversationId ?? null,
+          })
+        } catch {
+          // Best effort.
+        }
+      }
       if (idleTimer !== undefined) clearTimeout(idleTimer)
       if (hardTimer !== undefined) clearTimeout(hardTimer)
       if (onAbort !== undefined && request.signal !== undefined) request.signal.removeEventListener('abort', onAbort)
@@ -786,7 +838,7 @@ export function createAntigravityAdapter(options) {
           inputModalities: ['text', 'image'],
         }
         if (Array.isArray(model.efforts) && model.efforts.length > 0) {
-          const defaultEffort = model.efforts.includes(config.defaultEffort) ? config.defaultEffort : undefined
+          const defaultEffort = model.efforts.includes(config.defaultEffort) ? config.defaultEffort : model.efforts[0]
           info.reasoning = {
             efforts: model.efforts.map(effort => ({ id: effort, name: effort.charAt(0).toUpperCase() + effort.slice(1) })),
             ...(defaultEffort === undefined ? {} : { defaultEffort }),

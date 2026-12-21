@@ -7,7 +7,7 @@ All notable changes to this project are documented here.
 ### Added
 
 - **Antigravity model provider in the DeepSeek Harness plugin**: registers the `antigravity` LLM route, lists every model from `agy models` in the DSH selector (Gemini 4 Argon, Gemini 3.8 Flash, Claude Opus/Sonnet 5.5, GPT-OSS), and maps `agy -p --output-format stream-json` text, thinking, tool activity, token usage, and `--conversation` session binding into DSH.
-- Default `--dangerously-skip-permissions` for the model provider (agy owns its file/shell tools outside DSH approval), optional proxy, single-account operation, and opt-in `autoRotate` with a loud warning.
+- Model provider permission mode defaults to `plan` and never passes `--dangerously-skip-permissions`; the unattended `skip` mode was removed from configuration, persisted settings, and the Settings tab. Optional proxy, single-account operation, and opt-in `autoRotate` with a loud warning remain.
 - `agy_model_status` diagnostic tool and model-provider tests (57 total).
 - Capacity 503 fallback: `AGY_CAPACITY` downgrades the same Gemini family high → medium → low before failing and is excluded from the DSH retry loop, avoiding the repeated "attempt 4: UNAVAILABLE" loop.
 - Truncated-tool-output handling: the prompt instructs agy to read the spilled full-output file, and activity cards show its path.

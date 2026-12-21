@@ -1,6 +1,6 @@
 # ADR-0004: Antigravity model provider through the installed agy CLI
 
-- **Status:** Accepted
+- **Status:** Accepted (decision 5 superseded by [ADR-0006](0006-remove-agy-permission-bypass.md))
 - **Date:** 2026-11-04
 - **Decision makers:** fikrilal
 - **Consulted:**

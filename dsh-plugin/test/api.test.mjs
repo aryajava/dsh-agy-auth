@@ -45,6 +45,7 @@ async function boot(options = {}) {
   apply(ctx, {
     binary: process.execPath,
     args: [fakeCli],
+    registryDir: dir,
     env: { FAKE_AGY_STATE: statePath },
     listTtlMs: 0,
     statusTtlMs: 0,
@@ -200,6 +201,80 @@ test('unknown endpoints and methods answer 404 and 405', async () => {
   try {
     assert.equal((await fetch(`${fixture.base}/agy-auth/api/nope`)).status, 404)
     assert.equal((await fetch(`${fixture.base}/agy-auth/api/state`, { method: 'POST' })).status, 405)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test('GET and POST /settings reads and saves runtime settings', async () => {
+  const fixture = await boot()
+  try {
+    const getRes = await fetch(`${fixture.base}/agy-auth/api/settings`)
+    assert.equal(getRes.status, 200)
+    const initial = await getRes.json()
+    assert.equal(initial.ok, true)
+    assert.equal(initial.settings.permissionMode, 'plan')
+
+    const rejectedRes = await fetch(`${fixture.base}/agy-auth/api/settings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ permissionMode: 'skip' }),
+    })
+    assert.equal(rejectedRes.status, 200)
+    const rejected = await rejectedRes.json()
+    assert.equal(rejected.ok, true)
+    assert.equal(rejected.settings.permissionMode, 'plan')
+
+    const postRes = await fetch(`${fixture.base}/agy-auth/api/settings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        permissionMode: 'plan',
+        autoRotate: true,
+        idleTimeoutMinutes: 15,
+        proxyUrl: 'http://127.0.0.1:8080',
+      }),
+    })
+    assert.equal(postRes.status, 200)
+    const saved = await postRes.json()
+    assert.equal(saved.ok, true)
+    assert.equal(saved.settings.permissionMode, 'plan')
+    assert.equal(saved.settings.autoRotate, true)
+    assert.equal(saved.settings.idleTimeoutMinutes, 15)
+    assert.equal(saved.settings.proxyUrl, 'http://127.0.0.1:8080')
+
+    const verifyRes = await fetch(`${fixture.base}/agy-auth/api/settings`)
+    const verified = await verifyRes.json()
+    assert.equal(verified.settings.permissionMode, 'plan')
+    assert.equal(verified.settings.autoRotate, true)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test('GET /export and POST /import transfer account snapshots', async () => {
+  const fixture = await boot()
+  try {
+    const expRes = await fetch(`${fixture.base}/agy-auth/api/export`)
+    assert.equal(expRes.status, 200)
+    const exported = await expRes.json()
+    assert.equal(exported.ok, true)
+    assert.equal(Array.isArray(exported.data.accounts), true)
+    assert.equal(exported.data.accounts.length, 3)
+
+    const impRes = await fetch(`${fixture.base}/agy-auth/api/import`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        payload: exported.data.accounts[0].content,
+        alias: 'restored',
+      }),
+    })
+    assert.equal(impRes.status, 200)
+    const imported = await impRes.json()
+    assert.equal(imported.ok, true)
+    const state = await (await fetch(`${fixture.base}/agy-auth/api/state?force=1`)).json()
+    assert.equal(state.accounts.some(a => a.alias === 'restored'), true)
   } finally {
     await fixture.close()
   }

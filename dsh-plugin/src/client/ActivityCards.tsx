@@ -3,9 +3,10 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   DisclosureRow, IconApiOutlineRegular, IconBrowseOutlineRegular, IconChecklistOutlineRegular,
   IconChevronDownOutlineRegular, IconCodeOutlineRegular, IconEditOutlineRegular, IconSearchOutlineRegular,
-  IconSparkleRegular, Tag, TerminalBlock, type TerminalBlockLabels,
+  IconSparkleRegular, StateDot, Tag, TerminalBlock, type TerminalBlockLabels,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { apiJson } from './api.ts'
+import type { ModelRunData, TurnUsageData } from './types.ts'
 import { useI18n } from './i18n.tsx'
 
 /** One recorded agy tool step. */
@@ -426,57 +427,253 @@ function ActivityRow({ row }: { row: RowView }) {
  * @param props.sessionId - current DSH session.
  * @returns the trail, or null when the turn recorded nothing.
  */
+
+function IconDatabase({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <ellipse cx="12" cy="5" rx="9" ry="3" />
+      <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+      <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+    </svg>
+  )
+}
+
+function TurnUsageCard({ usage, open, onToggle }: { usage: TurnUsageData; open: boolean; onToggle: () => void }) {
+  const { t } = useI18n()
+  const u = usage.usage ?? {}
+  const totalTokens = u.totalTokens ?? ((u.inputTokens ?? 0) + (u.outputTokens ?? 0))
+  const cachedInput = u.cacheReadTokens ?? 0
+  const inputTokens = u.inputTokens ?? 0
+  const uncachedInput = Math.max(0, inputTokens - cachedInput)
+  const cacheHitPercent = (cachedInput + uncachedInput) > 0
+    ? ((cachedInput / (cachedInput + uncachedInput)) * 100).toFixed(1) + '%'
+    : '0.0%'
+  const cacheWrite = u.cacheWriteTokens ?? 0
+  const outputTokens = u.outputTokens ?? 0
+  const modelLine = `${usage.provider || 'antigravity'}/${usage.model || 'model'}`
+
+  return (
+    <div className="agy-turn-usage" data-open={open ? 'true' : 'false'}>
+      <button type="button" className="agy-turn-usage-head" onClick={onToggle} aria-expanded={open}>
+        <div className="agy-turn-usage-title">
+          <IconDatabase size={15} />
+          <span>{t('Turn usage')}</span>
+        </div>
+        <div className="agy-turn-usage-total">
+          <span className="agy-turn-usage-total-num">{totalTokens.toLocaleString('en-US')} tok</span>
+          <IconChevronDownOutlineRegular size={14} className="agy-turn-usage-chevron" />
+        </div>
+      </button>
+      {open && (
+        <dl className="agy-turn-usage-body">
+          <div className="agy-turn-usage-row">
+            <dt>{t('Provider / model')}</dt>
+            <dd className="agy-turn-usage-val agy-mono">{modelLine}</dd>
+          </div>
+          <div className="agy-turn-usage-row">
+            <dt>{t('Cache hit')}</dt>
+            <dd className="agy-turn-usage-val agy-mono">{cacheHitPercent}</dd>
+          </div>
+          <div className="agy-turn-usage-row">
+            <dt>{t('Uncached input')}</dt>
+            <dd className="agy-turn-usage-val agy-mono">{uncachedInput.toLocaleString('en-US')} tok</dd>
+          </div>
+          <div className="agy-turn-usage-row">
+            <dt>{t('Cached input')}</dt>
+            <dd className="agy-turn-usage-val agy-mono">{cachedInput.toLocaleString('en-US')} tok</dd>
+          </div>
+          <div className="agy-turn-usage-row">
+            <dt>{t('Cache write')}</dt>
+            <dd className="agy-turn-usage-val agy-mono">{cacheWrite.toLocaleString('en-US')} tok</dd>
+          </div>
+          <div className="agy-turn-usage-row">
+            <dt>{t('Output')}</dt>
+            <dd className="agy-turn-usage-val agy-mono">{outputTokens.toLocaleString('en-US')} tok</dd>
+          </div>
+        </dl>
+      )}
+    </div>
+  )
+}
+
+function IconTerminal({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="m7.5 9.5 3 2.5-3 2.5" />
+      <path d="M12.5 14.5h4" />
+    </svg>
+  )
+}
+
+function ModelRunPanel({ run, now }: { run: ModelRunData; now: number }) {
+  const { t } = useI18n()
+  const running = run.status === 'running'
+  const durationMs = Math.max(0, (run.endedAt ?? now) - run.startedAt)
+  const duration = formatSpan(durationMs) || '<1s'
+  const dotState = running
+    ? 'ongoing'
+    : run.status === 'done'
+      ? 'done'
+      : run.status === 'aborted'
+        ? 'warning'
+        : 'error'
+  const statusLabel = running
+    ? t('Running')
+    : run.status === 'done'
+      ? t('Done')
+      : run.status === 'aborted'
+        ? t('Cancelled')
+        : t('Failed')
+  return (
+    <div className="agy-process-card" role="region" aria-label={t('CLI process')}>
+      <dl className="agy-process-grid">
+        <div className="agy-process-row">
+          <dt>{t('Status')}</dt>
+          <dd className="agy-process-status">
+            <StateDot state={dotState} size={10} />
+            <span>{statusLabel}</span>
+            {run.exitCode !== null && run.exitCode !== 0 && (
+              <span className="agy-mono">({t('Exit code {code}', { code: run.exitCode })})</span>
+            )}
+          </dd>
+        </div>
+        {run.pid !== null && (
+          <div className="agy-process-row">
+            <dt>{t('PID')}</dt>
+            <dd className="agy-mono">{String(run.pid)}</dd>
+          </div>
+        )}
+        {run.model !== '' && (
+          <div className="agy-process-row">
+            <dt>{t('Model')}</dt>
+            <dd className="agy-mono">{run.model}</dd>
+          </div>
+        )}
+        <div className="agy-process-row">
+          <dt>{t('Duration')}</dt>
+          <dd className="agy-mono">{duration}</dd>
+        </div>
+        {run.conversationId !== null && run.conversationId !== '' && (
+          <div className="agy-process-row">
+            <dt>{t('Conversation')}</dt>
+            <dd className="agy-mono" title={run.conversationId}>{run.conversationId}</dd>
+          </div>
+        )}
+        {run.sessionId !== '' && (
+          <div className="agy-process-row">
+            <dt>{t('Session')}</dt>
+            <dd className="agy-mono" title={run.sessionId}>{run.sessionId}</dd>
+          </div>
+        )}
+      </dl>
+    </div>
+  )
+}
+
 export function ActivityCards({ turn, sessionId }: ActivityCardsProps) {
   const { t } = useI18n()
   const [entries, setEntries] = useState<ActivityEntry[]>([])
-  const [open, setOpen] = useState(true)
+  const [usage, setUsage] = useState<TurnUsageData | null>(null)
+  const [run, setRun] = useState<ModelRunData | null>(null)
+  const [activityOpen, setActivityOpen] = useState(true)
+  const [usageOpen, setUsageOpen] = useState(true)
+  const [processOpen, setProcessOpen] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
   const since = turn.start?.time ?? 0
-  const until = turn.end?.time ?? Date.now()
-  const query = useMemo(() => {
-    if (sessionId === undefined || sessionId === '') return null
-    return '/activity?session=' + encodeURIComponent(sessionId) + '&since=' + String(since) + '&until=' + String(until)
-  }, [sessionId, since, until])
+  const turnEnded = turn.end?.time
+  const isTurnOngoing = turnEnded === undefined || run?.status === 'running'
+
   useEffect(() => {
-    if (query === null) return
+    if (sessionId === undefined || sessionId === '') return
     let cancelled = false
-    void apiJson<{ ok: boolean, activities: ActivityEntry[] }>(query).then((payload) => {
-      if (!cancelled) setEntries(Array.isArray(payload.activities) ? payload.activities : [])
-    }).catch(() => {
-      if (!cancelled) setEntries([])
-    })
-    return () => { cancelled = true }
-  }, [query])
+    const fetchActivity = () => {
+      const until = turnEnded ?? Date.now()
+      const path = '/activity?session=' + encodeURIComponent(sessionId) + '&since=' + String(since) + '&until=' + String(until)
+      void apiJson<{ ok: boolean; activities: ActivityEntry[]; usage?: TurnUsageData | null; run?: ModelRunData | null }>(path).then((payload) => {
+        if (cancelled) return
+        setEntries(Array.isArray(payload.activities) ? payload.activities : [])
+        setUsage(payload.usage ?? null)
+        setRun(payload.run ?? null)
+        setNow(Date.now())
+      }).catch(() => {
+        if (cancelled) return
+      })
+    }
+    fetchActivity()
+    if (!isTurnOngoing) return () => { cancelled = true }
+    const timer = setInterval(fetchActivity, 1_000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [sessionId, since, turnEnded, isTurnOngoing])
+
   const rows = useMemo(() => entries.map((entry, index) => rowView(entry, index, t)), [entries, t])
-  if (rows.length === 0) return null
-  const started = entries[0]?.time ?? 0
-  const ended = entries[entries.length - 1]?.time ?? started
-  const steps = rows.length === 1 ? t('1 step') : t('{count} steps', { count: rows.length })
+  if (rows.length === 0 && usage === null && run === null) return null
+  const isRunning = run?.status === 'running'
+  const started = run?.startedAt ?? entries[0]?.time ?? 0
+  const ended = run?.endedAt ?? (isRunning ? now : (entries[entries.length - 1]?.time ?? started))
+  const steps = rows.length === 0 && isRunning
+    ? t('Waiting for tool steps…')
+    : rows.length === 1
+      ? t('1 step')
+      : t('{count} steps', { count: rows.length })
   const span = formatSpan(ended - started)
   return (
-    <section className="agy-activity" data-open={open ? 'true' : 'false'} aria-label={t('Antigravity activity')}>
-      <button
-        type="button"
-        className="agy-activity-bar"
-        aria-expanded={open}
-        onClick={() => { setOpen(value => !value) }}
-      >
-        <IconSparkleRegular size={14} />
-        <span className="agy-activity-bar-label">{t('Antigravity activity')}</span>
-        <span className="agy-activity-dot" aria-hidden="true" />
-        <span className="agy-activity-bar-meta">{steps}</span>
-        {span !== '' && (
-          <>
-            <span className="agy-activity-dot" aria-hidden="true" />
-            <span className="agy-activity-bar-meta">{span}</span>
-          </>
-        )}
-        <IconChevronDownOutlineRegular size={14} className="agy-activity-bar-chevron" />
-      </button>
-      {open && (
-        <ul className="agy-activity-list">
-          {rows.map(row => <ActivityRow key={row.key} row={row} />)}
-        </ul>
+    <div className="agy-turn-tail">
+      {usage !== null && (
+        <TurnUsageCard usage={usage} open={usageOpen} onToggle={() => { setUsageOpen(v => !v) }} />
       )}
-    </section>
+      {(rows.length > 0 || run !== null) && (
+        <section className="agy-activity" data-open={activityOpen ? 'true' : 'false'} aria-label={t('Antigravity activity')}>
+          <div className="agy-activity-head">
+            <button
+              type="button"
+              className="agy-activity-bar"
+              aria-expanded={activityOpen}
+              onClick={() => { setActivityOpen(value => !value) }}
+            >
+              {isRunning ? <StateDot state="ongoing" size={12} /> : <IconSparkleRegular size={14} />}
+              <span className="agy-activity-bar-label">{t('Antigravity activity')}</span>
+              <span className="agy-activity-dot" aria-hidden="true" />
+              <span className="agy-activity-bar-meta">{steps}</span>
+              {span !== '' && (
+                <>
+                  <span className="agy-activity-dot" aria-hidden="true" />
+                  <span className="agy-activity-bar-meta">{span}</span>
+                </>
+              )}
+              <IconChevronDownOutlineRegular size={14} className="agy-activity-bar-chevron" />
+            </button>
+            {run !== null && (
+              <button
+                type="button"
+                className="agy-process-toggle"
+                data-active={processOpen ? 'true' : 'false'}
+                data-running={isRunning ? 'true' : 'false'}
+                aria-expanded={processOpen}
+                aria-label={processOpen ? t('Hide CLI process') : t('Show CLI process')}
+                title={processOpen ? t('Hide CLI process') : t('Show CLI process')}
+                onClick={() => { setProcessOpen(value => !value) }}
+              >
+                <IconTerminal size={13} />
+                <span className="agy-process-toggle-label">
+                  {run.pid !== null ? `agy · ${String(run.pid)}` : 'agy'}
+                </span>
+              </button>
+            )}
+          </div>
+          {processOpen && run !== null && (
+            <ModelRunPanel run={run} now={now} />
+          )}
+          {activityOpen && rows.length > 0 && (
+            <ul className="agy-activity-list">
+              {rows.map(row => <ActivityRow key={row.key} row={row} />)}
+            </ul>
+          )}
+        </section>
+      )}
+    </div>
   )
 }

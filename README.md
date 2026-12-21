@@ -1,5 +1,11 @@
 # agy-auth
 
+> **ARCHIVED — no longer maintained.**
+>
+> This repository started as a learning project for understanding Google Antigravity (`agy`) authentication and for experimenting with an account switcher and a DeepSeek Harness plugin around it. It is no longer used, so development has stopped and no new issues, pull requests, releases, or fixes are planned.
+>
+> The code is kept read-only as an archive for reference. Treat it as educational, not production-ready.
+
 [![npm](https://img.shields.io/npm/v/@fikrilal/agy-auth?label=npm)](https://www.npmjs.com/package/@fikrilal/agy-auth)
 [![CI](https://github.com/fikrilal/agy-auth/actions/workflows/ci.yml/badge.svg)](https://github.com/fikrilal/agy-auth/actions/workflows/ci.yml)
 [![license](https://img.shields.io/github/license/fikrilal/agy-auth)](LICENSE)

@@ -196,10 +196,53 @@ export interface AgyAuthActions {
   cancelLogin: () => Promise<void>
   dismissLogin: () => void
   dismissNotice: () => void
+  exportAccounts: () => Promise<void>
+  importAccounts: (content: string, alias?: string) => Promise<boolean>
 }
 
 /** Props injected into the registered page and icon components. */
 export interface AgyAuthInjected {
   useAgy: <T>(selector: (snapshot: Snapshot) => T) => T
   actions: AgyAuthActions
+}
+/** Runtime plugin settings. */
+export interface PluginSettings {
+  permissionMode: 'plan' | 'accept-edits'
+  autoRotate: boolean
+  relaunchDesktop: boolean
+  switchTarget: 'all' | 'cli' | 'desktop'
+  idleTimeoutMinutes: number
+  timeoutMinutes: number
+  hiddenModels: string[]
+  forwardSystemPrompt: boolean
+  proxyUrl: string
+  liveIntervalSeconds: number
+}
+
+/** Token usage data for turn usage cards. */
+export interface TurnUsageData {
+  time: number
+  model: string
+  provider: string
+  usage: {
+    inputTokens?: number
+    outputTokens?: number
+    totalTokens?: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
+    reasoningTokens?: number
+  }
+}
+
+/** Metadata of one agy CLI Model Run recorded for a chat turn. */
+export interface ModelRunData {
+  runId: string
+  sessionId: string
+  pid: number | null
+  model: string
+  startedAt: number
+  endedAt: number | null
+  status: 'running' | 'done' | 'failed' | 'aborted'
+  exitCode: number | null
+  conversationId: string | null
 }

@@ -100,7 +100,7 @@ Override the row in your profile's `cordis.patch.yml` (or a `--patch` overlay). 
 | `model.defaultModel` | `gemini-3.8-flash` | Fallback model id when a request omits one. |
 | `model.defaultEffort` | `medium` | Gemini effort selected when the caller omits one. |
 | `model.hiddenModels` | `[]` | Model ids hidden from the picker. |
-| `model.permissionMode` | `skip` | `skip` passes `--dangerously-skip-permissions`; `plan` or `accept-edits` passes `--mode`. |
+| `model.permissionMode` | `plan` | `plan` or `accept-edits` passes `--mode`; `--dangerously-skip-permissions` is never passed. |
 | `model.timeoutMs` | `600000` | Hard deadline for one agy run; also passed as `--print-timeout`. |
 | `model.idleTimeoutMs` | `300000` | Idle watchdog: kill the run after five minutes without any stream event. |
 | `model.maxConcurrent` | `1` | Maximum simultaneous agy model processes. |
@@ -113,7 +113,7 @@ Override the row in your profile's `cordis.patch.yml` (or a `--patch` overlay). 
 | `model.autoRotate` | `false` | On a quota failure, run `agy-auth rotate` for the next attempt. Loud warning: it switches the live credential while other sessions may run. |
 | `model.capacityFallback` | `true` | On a 503 "No capacity available", retry the same Gemini family at the next lower effort before failing; capacity errors are not handed to the DSH retry loop. |
 | `model.allowAuxiliary` | `true` | Allow session-title/compaction calls to use this provider. |
-| `model.auxiliaryPermissionMode` | `plan` | Auxiliary calls run in `plan` instead of unattended `skip`. |
+| `model.auxiliaryPermissionMode` | `plan` | Auxiliary calls run in `plan` or `accept-edits`, never an unattended mode. |
 | `model.auxiliaryMaxChars` | `800000` | History budget for compaction/title calls. |
 | `model.mediaDir` | beside state | Staged image files readable by agy via `--add-dir`. |
 | `model.mediaTtlMs` | `604800000` | Staged media retention (seven days). |
@@ -162,7 +162,7 @@ Every route runs the Harness connection trust fence first (`ctx.connection.reque
 - Arguments are passed as an argv array, never through a shell.
 - The page renders account metadata only; it never receives a token.
 - Switching writes the live credential. Restart `agy` (and Antigravity Desktop) after a switch.
-- **Model provider:** the default `model.permissionMode: skip` passes `--dangerously-skip-permissions`. agy's file and shell tools then run with agy's own permissions, **not DSH approvals or sandboxing**. Treat the provider like an unattended coding agent; use `plan`/`accept-edits` when you need a narrower mode, and expect headless agy to deny tools it cannot approve.
+- **Model provider:** the provider defaults to `plan` and never passes `--dangerously-skip-permissions`, even if it appears in `agyArgs`/`extraArgs` or a stored settings file. `plan` keeps agy read-only; `accept-edits` permits file edits. agy's tools still run with agy's own permissions, **not DSH approvals or sandboxing**, and headless agy may deny tools it cannot approve.
 - The provider sends the guest prompt to `agy` and never receives the agy OAuth token. It reads no credential itself.
 - Tool activity cards are stored in `activity.json` beside the model state file (`0600`). They contain agy tool names, arguments, and outputs — potentially file contents or commands — but never the OAuth token or prompt.
 

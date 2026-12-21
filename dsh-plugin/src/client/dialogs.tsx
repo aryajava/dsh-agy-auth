@@ -461,3 +461,85 @@ export function CleanDialog({ open, result, pending, notice, onClose, onConfirm 
     </Modal>
   )
 }
+/** Props for the import dialog. */
+interface ImportDialogProps extends BaseProps {
+  onSubmit: (content: string, alias: string) => Promise<boolean>
+}
+
+/**
+ * Import agy credential JSON file or multi-account backup.
+ */
+export function ImportDialog({ open, pending, notice, onClose, onSubmit }: ImportDialogProps) {
+  const { t } = useI18n()
+  const [content, setContent] = useState('')
+  const [alias, setAlias] = useState('')
+  const [fileName, setFileName] = useState('')
+
+  useEffect(() => {
+    if (open) {
+      setContent('')
+      setAlias('')
+      setFileName('')
+    }
+  }, [open])
+
+  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setFileName(file.name)
+    const reader = new FileReader()
+    reader.onload = (e) => {
+      const text = String(e.target?.result ?? '')
+      setContent(text)
+    }
+    reader.readAsText(file)
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t('Import accounts')}
+      description={t('Import an exported agy-auth backup JSON or a raw agy token credential.')}
+      closeLabel={t('Close')}
+      footer={(
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={pending !== null}>{t('Cancel')}</Button>
+          <Button
+            variant="primary"
+            disabled={pending !== null || content.trim() === ''}
+            onClick={() => { void onSubmit(content, alias).then(done => { if (done) onClose() }) }}
+          >
+            {pending === 'import' ? t('Saving…') : t('Import')}
+          </Button>
+        </>
+      )}
+    >
+      <DialogError notice={notice} />
+      <div className="agy-field">
+        <span className="agy-field-label">{t('Select a credential JSON file to import')}</span>
+        <input
+          type="file"
+          accept=".json,application/json"
+          disabled={pending !== null}
+          onChange={handleFileChange}
+          className="agy-file-input"
+        />
+        {fileName !== '' && <p className="agy-hint">{fileName}</p>}
+      </div>
+
+      <label className="agy-field">
+        <span className="agy-field-label">{t('Alias (optional)')}</span>
+        <Input
+          value={alias}
+          placeholder="personal"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={pending !== null}
+          onChange={(event) => { setAlias(event.currentTarget.value) }}
+        />
+      </label>
+      <p className="agy-hint">{t('Used when importing a single credential file.')}</p>
+    </Modal>
+  )
+}

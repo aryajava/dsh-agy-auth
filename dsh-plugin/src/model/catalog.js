@@ -51,10 +51,11 @@ export const FALLBACK_MODELS = Object.freeze([
 
 const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max']
 const EFFORT_SUFFIX = /^(.*)-(low|medium|high|xhigh|max)$/
+const KNOWN_EFFORT_PREFIXES = ['gemini-', 'claude-', 'gpt-']
 
 /**
- * Fold Gemini effort-suffixed slugs into one base model with selectable efforts.
- * Claude and GPT-OSS slugs stay exact because agy rejects --effort for them.
+ * Fold effort-suffixed slugs into one base model with selectable efforts.
+ * Applies to Gemini, Claude, and GPT-OSS models reporting suffixed slugs.
  * @param {{ id: string, name: string }[]} models - raw catalog.
  * @returns {{ id: string, name: string, efforts?: string[] }[]} picker entries.
  */
@@ -63,8 +64,7 @@ export function groupModels(models) {
   const order = []
   for (const model of models) {
     const match = EFFORT_SUFFIX.exec(model.id)
-    const isGemini = model.id.startsWith('gemini-')
-    if (!isGemini || match === null) {
+    if (match === null) {
       order.push({ id: model.id, name: model.name })
       continue
     }
@@ -90,28 +90,24 @@ export function groupModels(models) {
  * Accepts both folded base ids and legacy / exact suffixed ids.
  * @param {string} model - requested id.
  * @param {string} fallbackEffort - configured default effort.
- * @returns {{ model: string, effort?: string, gemini: boolean }} run target.
+ * @returns {{ model: string, effort?: string, hasEffort: boolean, gemini: boolean }} run target.
  */
 export function resolveModelTarget(model, fallbackEffort) {
   const match = EFFORT_SUFFIX.exec(model)
-  if (model.startsWith('gemini-') && match !== null) {
-    return { model: match[1], effort: match[2], gemini: true }
+  if (match !== null) {
+    return { model: match[1], effort: match[2], hasEffort: true, gemini: match[1].startsWith('gemini-') }
   }
-  if (model.startsWith('gemini-')) return { model, effort: fallbackEffort, gemini: true }
-  return { model, gemini: false }
+  const isKnownEffortBase = KNOWN_EFFORT_PREFIXES.some(prefix => model.startsWith(prefix))
+  if (isKnownEffortBase) {
+    return { model, effort: fallbackEffort, hasEffort: true, gemini: model.startsWith('gemini-') }
+  }
+  return { model, effort: fallbackEffort, hasEffort: false, gemini: model.startsWith('gemini-') }
 }
 
 /**
  * Cached model catalog backed by 'agy models'.
  */
 export class AgyModelCatalog {
-  /**
-   * @param {object} options - catalog options.
-   * @param {() => NodeJS.ProcessEnv} options.environment - child environment.
-   * @param {string} options.cwd - working directory.
-   * @param {number} [options.ttlMs] - cache lifetime.
-   * @param {(message: string) => void} [options.log] - diagnostic sink.
-   */
   constructor(options) {
     this.options = options
     this.ttlMs = options.ttlMs ?? 300_000
@@ -120,19 +116,10 @@ export class AgyModelCatalog {
     this.inflight = undefined
   }
 
-  /**
-   * Return cached models when fresh.
-   * @returns {{ id: string, name: string }[]} cached models.
-   */
   current() {
     return this.cache
   }
 
-  /**
-   * Refresh the model list from agy.
-   * @param {AbortSignal} [signal] - cancellation.
-   * @returns {Promise<{ id: string, name: string }[]>} models.
-   */
   async refresh(signal) {
     if (this.inflight !== undefined) return this.inflight
     const plan = resolveAgy(this.options.config)
@@ -182,22 +169,11 @@ export class AgyModelCatalog {
     return promise
   }
 
-  /**
-   * Return models, refreshing when stale.
-   * @param {AbortSignal} [signal] - cancellation.
-   * @returns {Promise<{ id: string, name: string }[]>} models.
-   */
   async list(signal) {
     if (this.cache.length > 0 && Date.now() - this.cachedAt < this.ttlMs) return this.cache
     return this.refresh(signal)
   }
 
-  /**
-   * Resolve one model id.
-   * @param {string} model - model id.
-   * @param {AbortSignal} [signal] - cancellation.
-   * @returns {Promise<{ id: string, name: string }>} model metadata.
-   */
   async get(model, signal) {
     const models = await this.list(signal)
     const found = models.find(entry => entry.id === model)

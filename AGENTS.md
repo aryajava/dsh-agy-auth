@@ -95,7 +95,7 @@ Run both when the CLI JSON contract and the plugin change together.
 
 - The Host half (`dsh-plugin/src/index.js`, `command.js`, `service.js`, `tools.js`) is the only place that spawns `agy-auth`; it uses argv arrays, never a shell, keeps one login process, and bounds every capture.
 - The model provider (`dsh-plugin/src/model/`) registers the `antigravity` route through `ctx.llm.registerAdapter` and spawns `agy -p --output-format stream-json` directly. It must stay import-free of DSH runtime packages (a plain adapter object) so the out-of-tree row keeps loading.
-- Model permission defaults to `--dangerously-skip-permissions` by explicit product decision. agy tools are not DSH tool calls and cannot be gated by DSH approvals; keep the warning in docs/status and never present the provider as a DSH tool-calling model.
+- The model provider never passes `--dangerously-skip-permissions`. Its permission mode defaults to `plan`; `plan` and `accept-edits` are the only supported modes. agy tools are not DSH tool calls and cannot be gated by DSH approvals; never present the provider as a DSH tool-calling model.
 - agy tool activity is mapped to reasoning annotations, never to DSH `tool-call` chunks (DSH would try to execute them). DSH tool definitions are not forwarded to agy.
 - The model provider is single-account and uses the live agy credential. Do not add account pooling or automatic rotation to the main path; `model.autoRotate` stays opt-in, default off, with a loud warning.
 - Session bindings live in a `0600` JSON state file and contain only DSH-session to agy-conversation ids. Never write prompts, tokens, or credentials there.

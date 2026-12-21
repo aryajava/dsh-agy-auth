@@ -35,7 +35,7 @@ async function fixture(options = {}) {
     stateFile: sessionsFile,
     timeoutMs: 20_000,
     maxConcurrent: 1,
-    permissionMode: 'skip',
+    permissionMode: options.permissionMode ?? 'plan',
     defaultModel: 'gemini-3.8-flash-low',
   }, { agyPath: process.execPath })
   const activity = new ActivityStore(sessionsFile, () => {})
@@ -119,7 +119,25 @@ test('binds the next turn to the agy conversation id', async () => {
     assert.equal(lines[0].includes('--conversation'), false)
     assert.equal(lines[1].includes('--conversation'), true)
     assert.equal(lines[1][lines[1].indexOf('--conversation') + 1], 'conv-new')
-    assert.equal(lines[0].includes('--dangerously-skip-permissions'), true)
+    assert.equal(lines[0].includes('--dangerously-skip-permissions'), false)
+    assert.equal(lines[0][lines[0].indexOf('--mode') + 1], 'plan')
+  } finally {
+    await fixtureValue.cleanup()
+  }
+})
+
+test('never passes the unattended permission bypass', async () => {
+  const fixtureValue = await fixture({ permissionMode: 'skip' })
+  try {
+    await collect(fixtureValue.adapter, {
+      provider: 'antigravity',
+      model: 'gemini-3.8-flash-low',
+      sessionId: 'sess-safe',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    })
+    const argv = JSON.parse(readFileSync(fixtureValue.logPath, 'utf8').trim().split(/\r?\n/)[0])
+    assert.equal(argv.includes('--dangerously-skip-permissions'), false)
+    assert.equal(argv[argv.indexOf('--mode') + 1], 'plan')
   } finally {
     await fixtureValue.cleanup()
   }
@@ -200,6 +218,14 @@ test('records agy tool activity for the activity cards', async () => {
     assert.equal(entries.length, 1)
     assert.equal(entries[0].tool.name, 'run_command')
     assert.equal(entries[0].tool.output, 'hi')
+    const run = fixtureValue.activity.getRun('sess-activity', 0, Date.now() + 1_000)
+    assert.equal(run !== null, true)
+    assert.equal(run.model, 'gemini-3.8-flash-low')
+    assert.equal(run.status, 'done')
+    assert.equal(run.conversationId, 'conv-new')
+    assert.equal(typeof run.pid, 'number')
+    assert.equal(typeof run.startedAt, 'number')
+    assert.equal(typeof run.endedAt, 'number')
   } finally {
     await fixtureValue.cleanup()
   }
@@ -220,6 +246,7 @@ test('uses plan mode and no conversation for auxiliary calls', async () => {
     assert.equal(argv.includes('plan'), true)
     assert.equal(argv.includes('--conversation'), false)
     assert.equal(existsSync(fixtureValue.sessionsFile), false)
+    assert.equal(fixtureValue.activity.getRun('sess-aux', 0, Date.now() + 1_000), null)
   } finally {
     await fixtureValue.cleanup()
   }
@@ -237,6 +264,24 @@ test('maps a grouped Gemini effort to its exact agy slug', async () => {
     })
     const argv = JSON.parse(readFileSync(fixtureValue.logPath, 'utf8').trim().split(/\r?\n/)[0])
     assert.equal(argv[argv.indexOf('--model') + 1], 'gemini-3.8-flash-high')
+    assert.equal(argv.includes('--effort'), false)
+  } finally {
+    await fixtureValue.cleanup()
+  }
+})
+
+test('maps a grouped Claude effort to its exact agy slug', async () => {
+  const fixtureValue = await fixture()
+  try {
+    await collect(fixtureValue.adapter, {
+      provider: 'antigravity',
+      model: 'claude-sonnet-5-5',
+      reasoningEffort: 'high',
+      sessionId: 'sess-effort-claude',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'think' }] }],
+    })
+    const argv = JSON.parse(readFileSync(fixtureValue.logPath, 'utf8').trim().split(/\r?\n/)[0])
+    assert.equal(argv[argv.indexOf('--model') + 1], 'claude-sonnet-5-5-high')
     assert.equal(argv.includes('--effort'), false)
   } finally {
     await fixtureValue.cleanup()
@@ -281,7 +326,7 @@ test('resolves models and reports provider status', async () => {
     assert.equal(typeof prepared.stream, 'function')
     const status = await adapter.status()
     assert.equal(status.provider, 'antigravity')
-    assert.equal(status.permissionMode, 'skip')
+    assert.equal(status.permissionMode, 'plan')
     assert.equal(status.models.length, 2)
   } finally {
     await fixtureValue.cleanup()

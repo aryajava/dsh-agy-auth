@@ -12,6 +12,7 @@ import { createTools } from './tools.js'
 import { normalizeModelConfig } from './model/config.js'
 import { createAntigravityAdapter } from './model/adapter.js'
 import { ActivityStore } from './model/activity.js'
+import { SettingsStore } from './settings.js'
 
 /** Cordis plugin name. */
 export const name = 'agy-auth'
@@ -79,7 +80,7 @@ async function readJsonBody(req) {
  * @param {AgyAuthService} service - account service.
  * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => Promise<void>} handler.
  */
-function createHandler(ctx, service, activity) {
+function createHandler(ctx, service, activity, settingsStore, modelConfigRef) {
   let usageCache = null
   let usageAt = 0
   return async (req, res) => {
@@ -103,7 +104,46 @@ function createHandler(ctx, service, activity) {
         const session = url.searchParams.get('session') ?? ''
         const since = Number(url.searchParams.get('since') ?? '0')
         const until = Number(url.searchParams.get('until') ?? String(Date.now()))
-        return sendJson(res, 200, { ok: true, activities: activity.list(session, Number.isFinite(since) ? since : 0, Number.isFinite(until) ? until : Date.now()) })
+        const s = Number.isFinite(since) ? since : 0
+        const u = Number.isFinite(until) ? until : Date.now()
+        return sendJson(res, 200, {
+          ok: true,
+          activities: activity.list(session, s, u),
+          usage: activity.getUsage(session, s, u),
+          run: activity.getRun(session, s, u),
+        })
+      }
+      if (route === '/settings') {
+        if (req.method === 'GET') {
+          return sendJson(res, 200, { ok: true, settings: settingsStore?.load() ?? {} })
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req)
+          const updated = settingsStore?.save(body) ?? body
+          if (modelConfigRef) {
+            if (typeof updated.permissionMode === 'string') modelConfigRef.permissionMode = updated.permissionMode
+            if (typeof updated.autoRotate === 'boolean') modelConfigRef.autoRotate = updated.autoRotate
+            if (typeof updated.idleTimeoutMinutes === 'number') modelConfigRef.idleTimeoutMs = updated.idleTimeoutMinutes * 60_000
+            if (typeof updated.timeoutMinutes === 'number') modelConfigRef.timeoutMs = updated.timeoutMinutes * 60_000
+            if (Array.isArray(updated.hiddenModels)) modelConfigRef.hiddenModels = updated.hiddenModels
+            if (typeof updated.forwardSystemPrompt === 'boolean') modelConfigRef.forwardSystemPrompt = updated.forwardSystemPrompt
+            if (typeof updated.proxyUrl === 'string') modelConfigRef.proxyUrl = updated.proxyUrl
+          }
+          if (typeof updated.liveIntervalSeconds === 'number') {
+            void service.configLiveInterval(updated.liveIntervalSeconds).catch(() => {})
+          }
+          return sendJson(res, 200, { ok: true, settings: updated })
+        }
+        return sendJson(res, 405, { ok: false, error: { code: 'method_not_allowed', message: 'use GET or POST' } })
+      }
+      if (route === '/export') {
+        if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: { code: 'method_not_allowed', message: 'use GET' } })
+        return sendJson(res, 200, await service.exportAccounts())
+      }
+      if (route === '/import') {
+        if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: { code: 'method_not_allowed', message: 'use POST' } })
+        const body = await readJsonBody(req)
+        return sendJson(res, 200, await service.importAccounts(body.payload ?? body, { alias: body.alias }))
       }
       if (route === '/usage') {
         if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: { code: 'method_not_allowed', message: 'use GET' } })
@@ -118,7 +158,10 @@ function createHandler(ctx, service, activity) {
       if (route === '/switch') {
         if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: { code: 'method_not_allowed', message: 'use POST' } })
         const body = await readJsonBody(req)
-        return sendJson(res, 200, await service.switch(body.account, { target: body.target, relaunch: body.relaunch === true }))
+        const currentSettings = settingsStore?.load() ?? {}
+        const relaunch = body.relaunch === true || (body.relaunch !== false && currentSettings.relaunchDesktop === true)
+        const target = body.target || currentSettings.switchTarget || 'all'
+        return sendJson(res, 200, await service.switch(body.account, { target, relaunch }))
       }
       if (route === '/add') {
         if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: { code: 'method_not_allowed', message: 'use POST' } })
@@ -141,7 +184,10 @@ function createHandler(ctx, service, activity) {
       if (route === '/rotate') {
         if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: { code: 'method_not_allowed', message: 'use POST' } })
         const body = await readJsonBody(req)
-        return sendJson(res, 200, await service.rotate({ force: body.force === true, target: body.target, relaunch: body.relaunch === true }))
+        const currentSettings = settingsStore?.load() ?? {}
+        const relaunch = body.relaunch === true || (body.relaunch !== false && currentSettings.relaunchDesktop === true)
+        const target = body.target || currentSettings.switchTarget || 'all'
+        return sendJson(res, 200, await service.rotate({ force: body.force === true, target, relaunch }))
       }
       if (route === '/clean') {
         if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: { code: 'method_not_allowed', message: 'use POST' } })
@@ -239,7 +285,19 @@ function createModelStatusTool(getAdapter, modelConfig) {
 export function apply(ctx, config) {
   const service = new AgyAuthService(config)
   const raw = config ?? {}
-  const modelConfig = normalizeModelConfig(raw.model, { agyPath: typeof raw.agyPath === 'string' ? raw.agyPath : '' })
+  const settingsStore = new SettingsStore(raw.registryDir, (message) => { try { ctx.logger?.info?.(message) } catch { /* logging is best effort */ } })
+  const userSettings = settingsStore.load()
+  const rawModel = {
+    ...raw.model,
+    ...(userSettings.permissionMode ? { permissionMode: userSettings.permissionMode } : {}),
+    ...(typeof userSettings.autoRotate === 'boolean' ? { autoRotate: userSettings.autoRotate } : {}),
+    ...(typeof userSettings.idleTimeoutMinutes === 'number' ? { idleTimeoutMs: userSettings.idleTimeoutMinutes * 60_000 } : {}),
+    ...(typeof userSettings.timeoutMinutes === 'number' ? { timeoutMs: userSettings.timeoutMinutes * 60_000 } : {}),
+    ...(Array.isArray(userSettings.hiddenModels) && userSettings.hiddenModels.length > 0 ? { hiddenModels: userSettings.hiddenModels } : {}),
+    ...(typeof userSettings.forwardSystemPrompt === 'boolean' ? { forwardSystemPrompt: userSettings.forwardSystemPrompt } : {}),
+    ...(typeof userSettings.proxyUrl === 'string' && userSettings.proxyUrl !== '' ? { proxyUrl: userSettings.proxyUrl } : {}),
+  }
+  const modelConfig = normalizeModelConfig(rawModel, { agyPath: typeof raw.agyPath === 'string' ? raw.agyPath : '' })
   const activity = new ActivityStore(modelConfig.stateFile, (message) => { try { ctx.logger?.info?.(message) } catch { /* logging is best effort */ } })
   let adapter = null
   const modelLog = (message) => { try { ctx.logger?.info?.(message) } catch { /* logging is best effort */ } }
@@ -283,7 +341,7 @@ export function apply(ctx, config) {
     scope.effect(() => scope.webServer.register({
       kind: 'prefix',
       path: API_PREFIX,
-      handler: createHandler(ctx, service, activity),
+      handler: createHandler(ctx, service, activity, settingsStore, modelConfig),
     }), 'agy-auth: http api')
   })
 }

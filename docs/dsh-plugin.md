@@ -90,7 +90,7 @@ Each DSH model turn starts one process:
 ```text
 agy -p <prompt> --output-format stream-json --model <id> \
   --print-timeout <n>s --disable-slash-commands \
-  --dangerously-skip-permissions [--conversation <id>]
+  --mode plan [--conversation <id>]
 ```
 
 The stream parser maps:
@@ -105,11 +105,11 @@ The stream parser maps:
 
 ### Permission and tool boundary
 
-The default `model.permissionMode` is `skip`, which passes `--dangerously-skip-permissions`. `agy` then runs its own file and shell tools **without DSH approval or DSH sandboxing**. This is deliberate: the provider is an embedded agent, not a DSH tool-calling model.
+The default `model.permissionMode` is `plan`, which passes `--mode plan`. The provider never passes `--dangerously-skip-permissions`; `plan` and `accept-edits` are the only supported modes, and the flag is filtered from `agyArgs` and `extraArgs`. This is deliberate: the provider is an embedded agent, not a DSH tool-calling model.
 
 - `agy` tool steps are shown as reasoning annotations. They are **not** DSH tool calls; DSH cannot approve, deny, or execute them.
 - DSH tool definitions are not forwarded to `agy`. The model uses agy's native tools (`run_command`, `view_file`, `write_to_file`, …).
-- Use `plan` or `accept-edits` to narrow agy's behavior. In headless mode agy may automatically deny a tool request; that denial is preserved as an error, not converted into an approval.
+- Choose `plan` for read-only runs or `accept-edits` for file edits. In headless mode agy may automatically deny a tool request; that denial is preserved as an error, not converted into an approval.
 - The provider never receives the agy OAuth token. It uses the credential the installed CLI already owns.
 
 ### Session binding
@@ -128,7 +128,7 @@ All model keys live under the row's `model:` object:
       enabled: true
       defaultModel: gemini-3.8-flash
       defaultEffort: medium
-      permissionMode: skip
+      permissionMode: plan
       proxyUrl: ''
       autoRotate: false
 ```
@@ -139,7 +139,7 @@ All model keys live under the row's `model:` object:
 | `model.defaultModel` | `gemini-3.8-flash` | Fallback when a request omits the model. |
 | `model.defaultEffort` | `medium` | Default Gemini effort when the caller omits one. |
 | `model.hiddenModels` | `[]` | Model ids hidden from the picker. |
-| `model.permissionMode` | `skip` | `skip` → `--dangerously-skip-permissions`; `plan`/`accept-edits` → `--mode`. |
+| `model.permissionMode` | `plan` | `plan` or `accept-edits` → `--mode`; `--dangerously-skip-permissions` is never passed. |
 | `model.timeoutMs` | `600000` | Hard run deadline and `--print-timeout`. |
 | `model.idleTimeoutMs` | `300000` | Kill a run that emits no stream event for five minutes. |
 | `model.maxConcurrent` | `1` | Maximum simultaneous agy model processes. |
@@ -235,7 +235,7 @@ Tools work even when the Web GUI is not mounted; the HTTP API mounts only when `
 - Every route runs `ctx.connection.requestRejection` (the same Host/Origin/login-token fence as other Harness routes), caps bodies at 64 KiB, and requires `application/json` for writes.
 - The login URL is exposed to the page because the user must open it. The authorization code travels from the page to the CLI over the same-origin API and is written to the waiting process's stdin.
 - Switching creates the CLI's own backups before replacing the live credential. Keep `~/.config/agy-auth/encryption.key` backed up separately.
-- The model provider's default `skip` mode lets agy's own tools write files and run shell commands outside DSH approvals. Set `plan`/`accept-edits` or keep the default and treat the provider as an unattended agent.
+- The model provider defaults to `plan` and never passes `--dangerously-skip-permissions`. `plan` keeps agy read-only; `accept-edits` permits file edits. agy's tools still run outside DSH approvals, so treat any tool-enabled run as trusting agy's own policy.
 - The provider logs no prompt or token content. Session binding files contain conversation ids only.
 
 ## Troubleshooting
@@ -251,7 +251,7 @@ Tools work even when the Web GUI is not mounted; the HTTP API mounts only when `
 | `Could not find module ... dsh-agy-auth` at boot | The bundle was not installed into this profile; run `dsh plugin --profile <name> add ./dsh-plugin`. |
 | No Google Antigravity group in the model picker | Check `agyPath`, run `agy models` as the Host user, keep `model.enabled: true`, and call `agy_model_status`. The Host must have the `llm` service. |
 | Model returns an empty response or an agy error | Run `agy -p "say ok" --output-format json` manually; check quota, proxy, and whether the selected model is available to this account. |
-| agy tool runs without a DSH prompt | Expected in `skip` mode; agy owns its tools. Switch `permissionMode` to `plan`/`accept-edits` if that is not acceptable. |
+| agy tool runs without a DSH prompt | Expected: agy owns its tools and the plugin cannot gate them. The provider never passes `--dangerously-skip-permissions`; use `plan` for read-only or `accept-edits` for file edits. |
 | High latency | Prefer Flash Medium/Low or Claude/Flash variants with lower effort; High adds thinking time. |
 
 ## Development and verification

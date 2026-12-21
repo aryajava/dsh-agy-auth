@@ -9,6 +9,9 @@
  * @module @fikrilal/dsh-agy-auth/service
  */
 import { spawn } from 'node:child_process'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { LaunchError, parseEnvelope, resolveCommand, runProcess, tailLine } from './command.js'
 
 /** Default configuration applied over the Loader row's config object. */
@@ -731,6 +734,91 @@ export class AgyAuthService {
    */
   async usageAll(options = {}) {
     return this.invoke(['usage', '--all'], { signal: options.signal })
+  }
+
+  /**
+   * Export stored accounts to a bundled JSON payload.
+   * @param {{ signal?: AbortSignal }} [options] - call options.
+   * @returns {Promise<Record<string, unknown>>} result.
+   */
+  async exportAccounts(options = {}) {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-agy-export-'))
+    try {
+      const result = await this.invoke(['export', '--dir', dir], { signal: options.signal })
+      if (!result.ok) return result
+      const files = await readdir(dir)
+      const accounts = []
+      for (const name of files) {
+        if (!name.endsWith('.json')) continue
+        try {
+          const raw = await readFile(join(dir, name), 'utf8')
+          accounts.push({ file: name, content: JSON.parse(raw) })
+        } catch {
+          // Skip unparseable files
+        }
+      }
+      return {
+        ok: true,
+        data: {
+          version: 1,
+          exported_at: new Date().toISOString(),
+          accounts,
+        },
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+
+  /**
+   * Import credential JSON payload (single token or multi-account backup).
+   * @param {unknown} payload - JSON object.
+   * @param {{ alias?: string, signal?: AbortSignal }} [options] - call options.
+   * @returns {Promise<Record<string, unknown>>} result.
+   */
+  async importAccounts(payload, options = {}) {
+    if (payload === null || payload === undefined || (typeof payload !== 'object' && typeof payload !== 'string')) {
+      throw new InputError('invalid_input', 'payload must be a JSON object')
+    }
+    const label = options.alias === undefined || options.alias === '' ? undefined : requireAlias(options.alias)
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-agy-import-'))
+    try {
+      const list = payload !== null && typeof payload === 'object'
+        ? (Array.isArray(payload.accounts) ? payload.accounts : (payload.data !== null && typeof payload.data === 'object' && Array.isArray(payload.data.accounts) ? payload.data.accounts : null))
+        : null
+      if (list !== null) {
+        if (list.length === 0) throw new InputError('invalid_input', 'accounts list must not be empty')
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i]
+          const content = item !== null && typeof item === 'object' && 'content' in item ? item.content : item
+          await writeFile(join(dir, `account-${i}.json`), JSON.stringify(content, null, 2), { encoding: 'utf8', mode: 0o600 })
+        }
+        const result = await this.invoke(['import', dir], { signal: options.signal })
+        if (result.ok) this.invalidate()
+        return result
+      }
+      const filePath = join(dir, 'token.json')
+      await writeFile(filePath, typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 })
+      const args = ['import']
+      if (label !== undefined) args.push('--alias', label)
+      args.push(filePath)
+      const result = await this.invoke(args, { signal: options.signal })
+      if (result.ok) this.invalidate()
+      return result
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+
+  /**
+   * Set live refresh interval in the CLI registry.
+   * @param {number} seconds - interval in seconds.
+   * @param {{ signal?: AbortSignal }} [options] - call options.
+   * @returns {Promise<Record<string, unknown>>} result.
+   */
+  async configLiveInterval(seconds, options = {}) {
+    const sec = Math.max(5, Math.min(3600, Math.round(seconds)))
+    return this.invoke(['config', 'live', '--interval', String(sec)], { signal: options.signal })
   }
 
   /** Stop timers and child processes owned by the service. */
